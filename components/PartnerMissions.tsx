@@ -4,7 +4,7 @@ import Link from 'next/link';
 import {MissionBack} from './MissionBack';
 import {useEffect,useState} from 'react';
 import {useRouter} from 'next/navigation';
-import {ArrowDownLeft,ArrowUpRight,Check,ChevronRight,Clock3,Flag,Gift,Layers3,LockKeyhole,PackageOpen,Plus,Sparkles,Target,Timer,Waypoints} from 'lucide-react';
+import {ArrowDownLeft,ArrowUpRight,Check,ChevronRight,Clock3,Flag,Gift,Layers3,PackageOpen,Plus,Sparkles,Target,Timer,Waypoints} from 'lucide-react';
 import {motion} from 'motion/react';
 import {createPartnerMission,respondPartnerMission,requestPartnerGoalEnd} from '@/app/partner-mission-actions';
 import {GoalNumberInput} from './GoalNumberInput';
@@ -50,7 +50,7 @@ export function PartnerMissions({missions,meId,partnerName}:{missions:PartnerMis
     <header><MissionBack/><div className="flex items-start justify-between gap-3"><div><p className="eyebrow mb-1 text-rose-2">{t('Made for each other')}</p><h1 className="font-display text-3xl font-bold">{t('Partner goals')}</h1></div><Link href="/storage" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-line bg-surface-2 text-rose-2" aria-label={t('Storage')}><PackageOpen size={23}/></Link></div></header>
     <section className="relative isolate overflow-hidden rounded-[28px] border border-rose/25 bg-gradient-to-br from-plum/30 via-surface to-surface p-5">
       <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-rose/15 blur-3xl"/>
-      <div className="relative flex items-start gap-4"><span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[20px] border border-rose/20 bg-rose/10 text-rose-2"><Flag size={27} strokeWidth={1.4}/></span><div><h2 className="font-display text-2xl">{t('Your rules. Their next adventure.')}</h2><p className="mt-2 text-sm leading-relaxed text-ink-2">{t('Set a real goal. Seal a surprise. Let your saved records tell the story.')}</p></div></div>
+      <div className="relative flex items-start gap-4"><span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-[20px] border border-rose/20 bg-rose/10 text-rose-2"><Flag size={27} strokeWidth={1.4}/></span><div><h2 className="font-display text-2xl">{t('Your rules. Their next adventure.')}</h2><p className="mt-2 text-sm leading-relaxed text-ink-2">{t('Set a goal and track your progress with saved records.')}</p></div></div>
       <div className="relative my-5 grid grid-cols-3 divide-x divide-line border-y border-line/60 py-3 text-center"><div><b className="text-xl tabular-nums text-rose-2">{active}</b><p className="mt-1 text-[10px] text-ink-3">{t('Live goals')}</p></div><div><b className="text-xl tabular-nums">{invitations}</b><p className="mt-1 text-[10px] text-ink-3">{t('Invitations')}</p></div><div><b className="text-xl tabular-nums text-luteal">{missions.filter(m=>m.baseComplete).length}</b><p className="mt-1 text-[10px] text-ink-3">{t('Targets reached')}</p></div></div>
       <button className="btn-primary relative w-full" onClick={()=>setCreate(true)}><Plus size={18}/>{t('Create a goal for {name}',{name:partnerName})}</button>
     </section>
@@ -92,8 +92,7 @@ function MissionCard({mission:m,meId,partnerName,date,now}:{mission:PartnerMissi
       <div className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-ink-3"><Clock3 size={13} className="mt-0.5 shrink-0"/><span>{windowDate(m.startsAt)} → {windowDate(m.endsAt,true)}{live&&hours<=24&&<b className="ml-2 text-luteal">{t('{n}h left',{n:hours})}</b>}</span></div>
       {m.reward?<RewardLine reward={m.reward} label={m.baseComplete?t('Reward unlocked'):t('Reward')}/>:<EmptyOutcome label={t('Reward')} text={t('No reward')}/>}
       {m.bonusReward&&<RewardLine reward={m.bonusReward} label={m.bonusComplete?t('Bonus reward unlocked'):t('Bonus Reward')}/>}
-      {mine&&(m.failureClaim?<RewardLine reward={m.failureClaim} label={t('Punishment · hidden from {name}',{name:partnerName})}/>:<EmptyOutcome label={t('Punishment')} text={t('No punishment')}/>)}
-      {!mine&&!m.baseComplete&&m.status!=='declined'&&<div className="mt-3 flex items-center gap-3 rounded-2xl border border-line/70 bg-bg/25 p-3"><LockKeyhole size={18} className="shrink-0 text-ink-3"/><div><p className="text-sm font-medium">{t('Any punishment stays secret')}</p><p className="text-xs text-ink-3">{t('If {name} set one, only they can see it.',{name:partnerName})}</p></div></div>}
+      {m.failureClaim?<RewardLine reward={m.failureClaim} label={t('Punishment')}/>:<EmptyOutcome label={t('Punishment')} text={t('No punishment')}/>}
       {m.baseComplete&&(m.reward||m.bonusReward)&&<Link href="/storage" className="mt-3 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-luteal"><PackageOpen size={17}/>{t('Open Storage')}<ChevronRight size={14}/></Link>}
       {m.baseComplete&&!m.reward&&!m.bonusReward&&<p className="mt-3 text-sm text-luteal">{t('Target reached. A moment worth celebrating.')}</p>}
       {m.baseComplete&&m.sessionIds.length>0&&<details className="mt-3 rounded-2xl border border-line/60 p-3 text-xs text-ink-2"><summary className="min-h-6 cursor-pointer">{t('Saved record proof')} · {m.sessionIds.length}</summary><div className="mt-2 flex flex-wrap gap-2">{m.sessionIds.map((id,index)=><Link key={id} href={`/insights?session=${id}`} className="chip">{t('Record {n}',{n:index+1})}</Link>)}</div></details>}
@@ -144,8 +143,8 @@ function MissionCreator({partnerName,onDone}:{partnerName:string;onDone:()=>void
     <p className="text-xs leading-relaxed text-ink-3">{t('Progress adds up across eligible records. Total minutes include breaks; active minutes exclude them.')} {t('Save records before the deadline. The outcome is locked when the window ends.')}</p>
     <OutcomeEditor label={t('Reward')} subtitle={t('Earned when the target is met. You can also choose Nothing.')} enabled={true} value={prize} onChange={setPrize}/>
     <OutcomeEditor label={t('Bonus Reward')} subtitle={t('Earned when the bonus target is met.')} enabled={bonusOn} setEnabled={setBonusOn} value={bonus} onChange={setBonus}>{bonusOn&&bonus.catalogKey!=='nothing'&&<div className="mb-3"><label className="label" htmlFor="partner-mission-multiplier">{t('Target multiplier')}</label><div className="flex items-center gap-3"><input id="partner-mission-multiplier" type="number" min="2" max="10" step="1" required className="input w-24" value={multiplier} onChange={e=>setMultiplier(e.target.value)}/><span className="text-sm text-ink-2">{t('Applies to every goal')}</span></div></div>}</OutcomeEditor>
-    <OutcomeEditor label={t('Punishment')} subtitle={t('Kept secret from {name}. If the joined goal expires below target, this item goes to your Storage.',{name:partnerName})} enabled={true} value={claim} onChange={setClaim}/>
-    <p className="text-xs leading-relaxed text-ink-3">{t('{name} sees the reward and bonus reward right away. The punishment stays secret. All items need the other partner’s approval to use. No automatic payments, deletions or protection changes.',{name:partnerName})}</p>
+    <OutcomeEditor label={t('Punishment')} subtitle={t('If the joined goal expires below target, this item goes to your Storage.')} enabled={true} value={claim} onChange={setClaim}/>
+    <p className="text-xs leading-relaxed text-ink-3">{t('{name} sees the reward, bonus reward, and punishment in the invitation. All items need the other partner’s approval to use. No automatic payments, deletions or protection changes.',{name:partnerName})}</p>
     <FormError error={action.error}/><button className="btn-primary w-full" disabled={action.pending}><Gift size={17}/>{action.pending?t('Sending…'):t('Seal & send invitation')}</button>
   </form>;
 }
