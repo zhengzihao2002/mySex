@@ -260,4 +260,8 @@ export const partnerMissionZh: Record<string, string> = {
   "Goal invitation declined": "目标邀请已被拒绝",
   "{name} declined your goal invitation.": "{name}拒绝了你的目标邀请。",
   "The goal has been removed. Dismissing this reply deletes it for good.": "该目标已移除。关闭此回复后将被永久删除。",
+  "Punishment expiration date": "惩罚到期日",
+  "Optional. Leave blank for six months after it enters Storage.": "选填。留空则在进入仓库六个月后到期。",
+  "Choose a punishment expiration date after the goal ends.": "请选择目标结束后才到期的惩罚日期。",
+  "Expires on {date}": "到期日：{date}",
 };

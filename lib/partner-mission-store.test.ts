@@ -134,7 +134,7 @@ test('unchanged polls do not rewrite missions; cancellation never revokes alread
  board=await getPartnerMissionBoard(client,partner,end);assert.equal(board.items[0].status,'used');assert.equal(board.missions[0].status,'cancelled');assert.equal((await pg.query("select * from partner_storage_items where kind='claim'")).rows.length,0);
 });
 
-test('seven-day invitation and redemption-request expiry never expires earned Storage items',async()=>{
+test('seven-day invitation and redemption-request expiry does not shorten item validity',async()=>{
  const longInput={...input,endsAt:'2026-01-20T00:00:00Z'};
  assert(await insertPartnerMission(client,me,longInput,begin));
  const invite=(await getPartnerMissionBoard(client,partner,begin)).missions[0].id;
@@ -262,4 +262,39 @@ test('a declined invitation stays only until the sender dismisses it or seven da
  const stale=await invited();
  assert(await decidePartnerMission(client,partner,stale,'decline',at('00:05')));
  assert.equal((await getPartnerMissionBoard(client,me,new Date('2026-01-09T00:00:00Z'))).missions.length,0);
+});
+
+test('existing Storage prizes expire after June 9, including pending approvals',async()=>{
+ await active();await session();
+ const item=(await getPartnerMissionBoard(client,partner,at('00:25'))).items[0];
+ assert.equal(item.expiresAt,'2027-06-10T00:00:00.000Z');
+ const beforeExpiry=new Date('2027-06-09T23:59:59Z');
+ const deadline=new Date(item.expiresAt);
+ assert(await changeStorageItem(client,partner,item.id,'request',beforeExpiry));
+ assert.equal((await getPartnerMissionBoard(client,me,beforeExpiry)).items[0].id,item.id);
+ assert.equal(await changeStorageItem(client,me,item.id,'approve',deadline),false);
+ assert.equal(await changeStorageItem(client,partner,item.id,'request',deadline),false);
+ assert.equal((await getPartnerMissionBoard(client,partner,deadline)).items.length,0);
+ assert.equal((await getPartnerMissionBoard(client,me,deadline)).items.length,0);
+ assert.equal((await pg.query('select id from partner_storage_items where id=$1',[item.id])).rows.length,1);
+});
+
+test('a punishment keeps its chosen expiration date from the invitation through Storage',async()=>{
+ const expiresOn='2026-01-04';
+ assert(await insertPartnerMission(client,me,{...input,failureClaim:{...claim,expiresOn}},begin));
+ const [invitation]=(await getPartnerMissionBoard(client,partner,begin)).missions;
+ assert.equal(invitation.failureClaim?.expiresOn,expiresOn);
+ assert(await decidePartnerMission(client,partner,invitation.id,'accept',at('00:05')));
+ const [item]=(await getPartnerMissionBoard(client,me,end)).items;
+ assert.equal(item.expiresAt,'2026-01-05T00:00:00.000Z');
+ assert.equal((await getPartnerMissionBoard(client,me,new Date(item.expiresAt))).items.length,0);
+});
+
+test('items granted after rollout receive six calendar months, clamped at month end',async()=>{
+ const createdAt='2026-12-31T19:00:00Z';
+ await pg.query(`insert into partner_storage_items(couple_id,owner_id,issuer_id,kind,title,icon,created_at)
+   values($1,'me','partner','ask','Custom item','gift',$2)`,[coupleId,createdAt]);
+ const [item]=(await getPartnerMissionBoard(client,me,new Date(createdAt))).items;
+ assert.equal(item.expiresAt,'2027-07-01T00:00:00.000Z');
+ assert.equal((await getPartnerMissionBoard(client,me,new Date(item.expiresAt))).items.length,0);
 });

@@ -12,6 +12,7 @@ import {GoalDateRangePicker,localGoalDates,minutesPlanMode,plannedTotal} from '.
 import {REWARD_CATALOG,rewardLabel} from '@/lib/reward-catalog';
 import {GOAL_ACTIVITIES, goalPositionLimit, type GoalActivity, type MissionGoal} from '@/lib/partner-mission-rules';
 import type {PartnerMission} from '@/lib/partner-mission-store';
+import {endOfStorageDate,storageExpirationLabel} from '@/lib/storage-expiration';
 import {useT} from './I18nProvider';
 import {useRun} from './useRun';
 import {Sheet} from './Sheet';
@@ -27,7 +28,7 @@ const GOAL_ACTIVITY_LABELS: Record<GoalActivity, string> = {
 // i18n:end
 
 type Metric='active_minutes'|'total_minutes'|'sessions'|'positions';
-type Reward={quantity?:number;amount?:number;currency?:string;catalogKey?:string;title:string;details:string;icon:RewardIcon};
+type Reward={expiresOn?:string;quantity?:number;amount?:number;currency?:string;catalogKey?:string;title:string;details:string;icon:RewardIcon};
 const METRICS=[{key:'active_minutes' as const,label:'Active minutes',short:'active min',Icon:Timer},{key:'total_minutes' as const,label:'Total minutes',short:'total min',Icon:Clock3},{key:'sessions' as const,label:'Saved records',short:'records',Icon:Layers3},{key:'positions' as const,label:'Different positions',short:'positions',Icon:Waypoints}];
 const localDate=(date:Date)=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
 const blankReward=():Reward=>({catalogKey:'',title:'',details:'',icon:'gift'});
@@ -111,7 +112,7 @@ function uniformDaily(goal:MissionGoal){
   return amounts.size===1?[...amounts][0]:null;
 }
 function EmptyOutcome({label,text}:{label:string;text:string}){return <div className="mt-3 flex items-center gap-3 rounded-2xl border border-dashed border-line/70 p-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-ink-3"><Gift size={16}/></span><div><p className="text-[10px] text-ink-3">{label}</p><p className="text-sm text-ink-2">{text}</p></div></div>;}
-function RewardLine({reward,label}:{reward:{title:string;details:string;icon:string;quantity?:number};label:string}){const {t}=useT();return <div className="mt-3 flex items-start gap-3 rounded-2xl border border-line/70 bg-bg/20 p-3"><RewardToken small icon={reward.icon}/><div className="min-w-0"><p className="text-[10px] text-ink-3">{label}</p><p className="break-words text-sm font-semibold">{rewardLabel(reward.title,t)}{(reward.quantity??1)>1&& ` ×${reward.quantity}`}</p>{reward.details&&<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-2">{reward.details}</p>}</div></div>;}
+function RewardLine({reward,label}:{reward:{title:string;details:string;icon:string;quantity?:number;expiresOn?:string};label:string}){const {t,lang}=useT();return <div className="mt-3 flex items-start gap-3 rounded-2xl border border-line/70 bg-bg/20 p-3"><RewardToken small icon={reward.icon}/><div className="min-w-0"><p className="text-[10px] text-ink-3">{label}</p><p className="break-words text-sm font-semibold">{rewardLabel(reward.title,t)}{(reward.quantity??1)>1&& ` ×${reward.quantity}`}</p>{reward.details&&<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-2">{reward.details}</p>}{reward.expiresOn&&<p className="mt-2 text-xs text-ink-3">{t('Expires on {date}',{date:storageExpirationLabel(endOfStorageDate(reward.expiresOn),lang)})}</p>}</div></div>;}
 
 function MissionCreator({partnerName,onDone}:{partnerName:string;onDone:()=>void}){
   const {t}=useT(),action=useRun();
@@ -143,7 +144,12 @@ function MissionCreator({partnerName,onDone}:{partnerName:string;onDone:()=>void
     <p className="text-xs leading-relaxed text-ink-3">{t('Progress adds up across eligible records. Total minutes include breaks; active minutes exclude them.')} {t('Save records before the deadline. The outcome is locked when the window ends.')}</p>
     <OutcomeEditor label={t('Reward')} subtitle={t('Earned when the target is met. You can also choose Nothing.')} enabled={true} value={prize} onChange={setPrize}/>
     <OutcomeEditor label={t('Bonus Reward')} subtitle={t('Earned when the bonus target is met.')} enabled={bonusOn} setEnabled={setBonusOn} value={bonus} onChange={setBonus}>{bonusOn&&bonus.catalogKey!=='nothing'&&<div className="mb-3"><label className="label" htmlFor="partner-mission-multiplier">{t('Target multiplier')}</label><div className="flex items-center gap-3"><input id="partner-mission-multiplier" type="number" min="2" max="10" step="1" required className="input w-24" value={multiplier} onChange={e=>setMultiplier(e.target.value)}/><span className="text-sm text-ink-2">{t('Applies to every goal')}</span></div></div>}</OutcomeEditor>
-    <OutcomeEditor label={t('Punishment')} subtitle={t('If the joined goal expires below target, this item goes to your Storage.')} enabled={true} value={claim} onChange={setClaim}/>
+    <OutcomeEditor label={t('Punishment')} subtitle={t('If the joined goal expires below target, this item goes to your Storage.')} enabled={true} value={claim} onChange={setClaim}>
+      {claim.catalogKey&&claim.catalogKey!=='nothing'&&<label className="label mb-3">{t('Punishment expiration date')}
+        <input type="date" className="input mt-2" min={ends.slice(0,10)} value={claim.expiresOn??''} onChange={e=>setClaim({...claim,expiresOn:e.target.value||undefined})}/>
+        <span className="mt-2 block normal-case tracking-normal text-ink-3">{t('Optional. Leave blank for six months after it enters Storage.')}</span>
+      </label>}
+    </OutcomeEditor>
     <p className="text-xs leading-relaxed text-ink-3">{t('{name} sees the reward, bonus reward, and punishment in the invitation. All items need the other partner’s approval to use. No automatic payments, deletions or protection changes.',{name:partnerName})}</p>
     <FormError error={action.error}/><button className="btn-primary w-full" disabled={action.pending}><Gift size={17}/>{action.pending?t('Sending…'):t('Seal & send invitation')}</button>
   </form>;

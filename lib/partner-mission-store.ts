@@ -1,13 +1,14 @@
 import {randomUUID} from 'node:crypto';
 import type {NeonQueryFunction} from '@neondatabase/serverless';
 import {allocateGoalSessionsByAssignee,type MissionGoal,type Metric} from './partner-mission-rules.ts';
+import {storageExpiresAt} from './storage-expiration.ts';
 type Client=NeonQueryFunction<false,false>;
 export type PartnerMissionActor={coupleId:string;userId:string;partnerId:string};
 export type RewardIcon='gift'|'ticket'|'sparkles'|'camera'|'coins'|'heart'|'crown';
-export type RewardInput={quantity?:number;title:string;details:string;icon:RewardIcon};
+export type RewardInput={expiresOn?:string;quantity?:number;title:string;details:string;icon:RewardIcon};
 export type MissionInput={goals?:MissionGoal[];title:string;description:string;metric:Metric;target:number;startsAt:string;endsAt:string;reward:RewardInput|null;bonusMultiplier:number|null;bonusReward:RewardInput|null;failureClaim:RewardInput|null};
 export type PartnerMission=MissionInput & {endRequested?:boolean;goalProgress?:Array<MissionGoal & {value:number}>;id:string;createdAt:string;issuerId:string;assigneeId:string;status:'invited'|'active'|'declined'|'cancelled'|'settled';acceptedAt:string|null;value:number;sessionIds:string[];baseComplete:boolean;bonusComplete:boolean;expired:boolean};
-export type StorageItem={quantityRemaining?:number;id:string;missionId:string|null;missionTitle:string;title:string;details:string;icon:RewardIcon;kind:'prize'|'bonus'|'claim'|'ask';ownerId:string;issuerId:string;status:'ready'|'requested'|'used'|'revoked'|'forfeited';createdAt:string;requestedAt:string|null};
+export type StorageItem={expiresAt:string;quantityRemaining?:number;id:string;missionId:string|null;missionTitle:string;title:string;details:string;icon:RewardIcon;kind:'prize'|'bonus'|'claim'|'ask';ownerId:string;issuerId:string;status:'ready'|'requested'|'used'|'revoked'|'forfeited';createdAt:string;requestedAt:string|null};
 const iso=(v:unknown)=>v instanceof Date?v.toISOString():String(v);
 export async function partnerMissionMember(client:Client,a:PartnerMissionActor){
  const rows=await client`select c.id from couples c join profiles p on p.user_id=${a.userId} and p.couple_id=c.id join profiles other on other.user_id=${a.partnerId} and other.couple_id=c.id
@@ -120,8 +121,12 @@ export async function getPartnerMissionBoard(client:Client,a:PartnerMissionActor
   const value=Number(m.progress_value),baseComplete=!!m.accepted_at&&value>=Number(m.target),bonusMultiplier=m.bonus_multiplier?Number(m.bonus_multiplier):null,bonusComplete=!!bonusMultiplier&&baseComplete&&value>=Number(m.target)*bonusMultiplier,expired=new Date(iso(m.ends_at))<=now;
   return {endRequested:m.end_requested,goals:m.goals??undefined,goalProgress:m.goal_progress??undefined,id:m.id,title:m.title,description:m.description,metric:m.metric,target:Number(m.target),startsAt:iso(m.starts_at),endsAt:iso(m.ends_at),createdAt:iso(m.created_at),issuerId:m.issuer_id,assigneeId:m.assignee_id,status:m.status,acceptedAt:m.accepted_at?iso(m.accepted_at):null,value,sessionIds:m.proof_ids,baseComplete,bonusMultiplier,bonusComplete,expired,reward:m.reward,bonusReward:m.bonus_reward,failureClaim:m.failure_claim};
  });
- const items=await client`select i.*,m.title as mission_title from partner_storage_items i left join partner_missions m on m.id=i.mission_id join couples c on c.id=i.couple_id join profiles p on p.user_id=${a.userId} and p.couple_id=c.id join profiles other on other.user_id=${a.partnerId} and other.couple_id=c.id where i.couple_id=${a.coupleId} and c.unpaired_at is null and ((i.owner_id=${a.userId} and i.status in ('ready','requested','used')) or (i.issuer_id=${a.userId} and i.status='requested')) order by i.created_at desc`;
- return {missions,items:items.map(i=>({quantityRemaining:i.quantity_remaining,id:i.id,missionId:i.mission_id,missionTitle:i.mission_title??'Item request',title:i.title,details:i.details,icon:i.icon,kind:i.kind,ownerId:i.owner_id,issuerId:i.issuer_id,status:i.status,createdAt:iso(i.created_at),requestedAt:i.requested_at?iso(i.requested_at):null}))};
+ const items=await client`select i.*,m.title as mission_title,case when i.kind='claim' then m.failure_claim->>'expiresOn' end as punishment_date from partner_storage_items i left join partner_missions m on m.id=i.mission_id join couples c on c.id=i.couple_id join profiles p on p.user_id=${a.userId} and p.couple_id=c.id join profiles other on other.user_id=${a.partnerId} and other.couple_id=c.id where i.couple_id=${a.coupleId} and c.unpaired_at is null and ((i.owner_id=${a.userId} and i.status in ('ready','requested','used')) or (i.issuer_id=${a.userId} and i.status='requested')) order by i.created_at desc`;
+ return {missions,items:items.flatMap(i=>{
+  const expiresAt=storageExpiresAt(iso(i.created_at),i.punishment_date??undefined);
+  if(i.status!=='used'&&Date.parse(expiresAt)<=now.getTime())return [];
+  return [{expiresAt,quantityRemaining:i.quantity_remaining,id:i.id,missionId:i.mission_id,missionTitle:i.mission_title??'Item request',title:i.title,details:i.details,icon:i.icon,kind:i.kind,ownerId:i.owner_id,issuerId:i.issuer_id,status:i.status,createdAt:iso(i.created_at),requestedAt:i.requested_at?iso(i.requested_at):null}];
+ })};
 }
 async function decideExpiredInvite(client:Client,a:PartnerMissionActor,id:string,now:Date){
  await client`update partner_missions m set status='cancelled',revision=revision+1,updated_at=${now.toISOString()} from couples c,profiles p where m.id=${id} and m.couple_id=${a.coupleId} and m.status='invited' and (m.ends_at<=${now.toISOString()}::timestamptz or m.created_at<=${now.toISOString()}::timestamptz-interval '7 days') and c.id=m.couple_id and c.unpaired_at is null and p.user_id=${a.userId} and p.couple_id=c.id`;
@@ -129,7 +134,9 @@ async function decideExpiredInvite(client:Client,a:PartnerMissionActor,id:string
 export async function changeStorageItem(client:Client,a:PartnerMissionActor,id:string,action:'request'|'withdraw'|'approve'|'decline',now=new Date(),expectedRequest?:string,declineReason=""){
  if(!await partnerMissionMember(client,a))return false;
  // Recheck earned eligibility before accepting or spending a token.
- await getPartnerMissionBoard(client,a,now);
+ const board=await getPartnerMissionBoard(client,a,now);
+ const item=board.items.find(item=>item.id===id&&item.status!=='used');
+ if(!item)return false;
  const status=action==='approve'?'used':action==='request'?'requested':'ready';
  const rows=await client`with handled as (
  update partner_storage_items i set status=case when ${action}='approve' and i.quantity_remaining>1 then 'ready' else ${status} end,

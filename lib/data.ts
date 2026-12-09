@@ -6,6 +6,7 @@ import { getGpsArea } from './gps-area';
 import { db, sql } from './db';
 import { currentDeviceId } from './devices';
 import { cleanupExpiredData, isDeviceRevoked } from './privacy';
+import { EXISTING_STORAGE_EXPIRES_AT, STORAGE_EXPIRATION_ROLLOUT } from './storage-expiration';
 import type { Couple, CoupleContext, DailyLog, LoveNote, Period, Profile, SexSession, SessionDeletionRequest, SessionEditNotice, SessionEditRequest } from './types';
 
 type Row = Record<string, any>;
@@ -318,9 +319,14 @@ export async function getInboxSnapshot(coupleId: string, userId: string) {
     select id, 'storage-declined', true from partner_storage_declines
       where couple_id=${coupleId} and recipient_id=${userId} and created_at>now()-interval '7 days'
     union all
-    select id, 'storage:' || status || ':' || coalesce(requested_at::text,'') || ':' || coalesce((requested_at<=now()-interval '7 days')::text,'false'),
-      status='requested' and issuer_id=${userId} and requested_at>now()-interval '7 days'
-      from partner_storage_items where couple_id=${coupleId}
+    select i.id, 'storage:' || i.status || ':' || coalesce(i.requested_at::text,'') || ':' || coalesce((i.requested_at<=now()-interval '7 days')::text,'false'),
+      i.status='requested' and i.issuer_id=${userId} and i.requested_at>now()-interval '7 days'
+    from partner_storage_items i left join partner_missions m on m.id=i.mission_id and i.kind='claim'
+    where i.couple_id=${coupleId} and (i.status='used' or now()<coalesce(
+      ((m.failure_claim->>'expiresOn')::date + 1)::timestamp at time zone 'UTC',
+      case when i.created_at<${STORAGE_EXPIRATION_ROLLOUT}::timestamptz then ${EXISTING_STORAGE_EXPIRES_AT}::timestamptz
+        else (date_trunc('day', i.created_at at time zone 'UTC') + interval '6 months 1 day') at time zone 'UTC' end
+    ))
   ) select count(*) filter(where unread)::int as count,
     md5(coalesce(string_agg(id::text || version, ',' order by id), '')) as version,
     (select id from sessions where couple_id = ${coupleId} and status = 'active' limit 1) as active
