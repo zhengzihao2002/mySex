@@ -307,6 +307,13 @@ export async function getInboxSnapshot(coupleId: string, userId: string) {
       (status='invited' and assignee_id=${userId} and ends_at>now() and created_at>now()-interval '7 days') or (status='active' and ends_at<=now()) or (status='declined' and issuer_id=${userId})
       from partner_missions where couple_id=${coupleId}
     union all
+    select (m.edit_request->>'id')::uuid, 'goal-edit', m.assignee_id=${userId}
+      from partner_missions m where m.couple_id=${coupleId} and m.edit_request is not null
+        and m.status in ('invited','active') and m.ends_at>now()
+        and (m.status='active' or m.created_at>now()-interval '7 days')
+        and (m.edit_request->>'createdAt')::timestamptz>now()-interval '7 days'
+        and (m.edit_request->'terms'->>'endsAt')::timestamptz>now()
+    union all
     select r.id, 'goal-end', r.requested_by<>${userId}
       from partner_goal_end_requests r join partner_missions m on m.id=r.goal_id
       where m.couple_id=${coupleId} and m.status='active' and m.ends_at>now()

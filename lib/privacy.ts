@@ -93,6 +93,10 @@ export async function cleanupExpiredData(client: Client) {
       delete from session_edit_notices where created_at <= now() - interval '7 days'
     ), deleted_requests as (
       delete from session_deletion_requests where created_at <= now() - interval '7 days'
+    ), expired_goal_edits as (
+      update partner_missions set edit_request=null where edit_request is not null
+        and (status not in ('invited','active') or ends_at<=now() or (status='invited' and created_at<=now()-interval '7 days')
+          or (edit_request->>'createdAt')::timestamptz<=now()-interval '7 days' or (edit_request->'terms'->>'endsAt')::timestamptz<=now())
     ), expired_goal_end_requests as (
       delete from partner_goal_end_requests where created_at <= now() - interval '7 days'
     ), expired_storage_declines as (

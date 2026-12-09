@@ -1,3 +1,4 @@
+import {proposeGoalEdit,resolveGoalEdit} from './partner-goal-edit.ts';
 import {createItemAsk,listItemAsks,resolveItemAsk} from "./partner-item-asks.ts";
 import {listGoalEndRequests, requestGoalEnd, resolveGoalEnd} from './partner-goal-end.ts';
 import assert from 'node:assert/strict';
@@ -297,4 +298,70 @@ test('items granted after rollout receive six calendar months, clamped at month 
  const [item]=(await getPartnerMissionBoard(client,me,new Date(createdAt))).items;
  assert.equal(item.expiresAt,'2027-07-01T00:00:00.000Z');
  assert.equal((await getPartnerMissionBoard(client,me,new Date(item.expiresAt))).items.length,0);
+});
+
+
+test('editing a sent goal requires the partner to approve the exact proposal before joining',async()=>{
+ const id=await invited();
+ const now=at('00:10');
+ const proposal={...input,target:20,failureClaim:{...claim,expiresOn:'2026-01-10'}};
+ assert.equal(await proposeGoalEdit(client,partner,id,0,proposal,now),false);
+ assert(await proposeGoalEdit(client,me,id,0,proposal,now));
+ assert.equal(await proposeGoalEdit(client,me,id,0,{...proposal,target:25},now),false);
+ const [pending]=(await getPartnerMissionBoard(client,partner,now)).missions;
+ assert.equal(pending.target,10);
+ assert.equal(pending.editRequest?.terms.target,20);
+ assert.equal(await decidePartnerMission(client,partner,id,'accept',now),false);
+ const request=pending.editRequest!;
+ assert.equal(await resolveGoalEdit(client,me,id,request.id,'approve',now),false);
+ assert.equal(await resolveGoalEdit(client,outsider,id,request.id,'approve',now),false);
+ assert(await resolveGoalEdit(client,partner,id,request.id,'approve',now));
+ assert.equal(await resolveGoalEdit(client,partner,id,request.id,'approve',now),false);
+ const [updated]=(await getPartnerMissionBoard(client,partner,now)).missions;
+ assert.equal(updated.target,20);
+ assert.equal(updated.status,'invited');
+ assert.equal(updated.editRequest,null);
+ assert.equal(updated.failureClaim?.expiresOn,'2026-01-10');
+ assert.equal(await decidePartnerMission(client,partner,id,'accept',now,0),false);
+ assert(await decidePartnerMission(client,partner,id,'accept',now,updated.termsRevision));
+});
+
+test('active goals keep earned items and recalculate progress only after edit approval',async()=>{
+ const id=await active();await session();
+ const now=at('00:25');
+ const original=await getPartnerMissionBoard(client,partner,now);
+ const item=original.items[0];
+ assert(original.missions[0].baseComplete);
+ assert(await changeStorageItem(client,partner,item.id,'request',now));
+ assert(await proposeGoalEdit(client,me,id,0,{...input,target:25,reward:null},now));
+ const [pending]=(await getPartnerMissionBoard(client,partner,now)).missions;
+ assert.equal(pending.target,10);
+ assert(await resolveGoalEdit(client,partner,id,pending.editRequest!.id,'approve',now));
+ const edited=await getPartnerMissionBoard(client,partner,now);
+ assert.equal(edited.missions[0].target,25);
+ assert.equal(edited.missions[0].value,10);
+ assert.equal(edited.missions[0].baseComplete,false);
+ assert.equal(edited.items[0].id,item.id);
+ assert.equal(edited.items[0].status,'requested');
+ assert(await changeStorageItem(client,me,item.id,'approve',now));
+});
+
+test('declined, withdrawn and expired goal edits cannot change the goal',async()=>{
+ const id=await active();
+ const now=at('00:25');
+ const proposed={...input,target:25};
+ assert(await proposeGoalEdit(client,me,id,0,proposed,now));
+ let pending=(await getPartnerMissionBoard(client,me,now)).missions[0].editRequest!;
+ assert.equal(await resolveGoalEdit(client,partner,id,pending.id,'withdraw',now),false);
+ assert(await resolveGoalEdit(client,partner,id,pending.id,'decline',now));
+ assert(await proposeGoalEdit(client,me,id,0,proposed,now));
+ const replacement=(await getPartnerMissionBoard(client,me,now)).missions[0].editRequest!;
+ assert.equal(await resolveGoalEdit(client,partner,id,pending.id,'approve',now),false);
+ assert(await resolveGoalEdit(client,me,id,replacement.id,'withdraw',now));
+ assert(await proposeGoalEdit(client,me,id,0,proposed,now));
+ pending=(await getPartnerMissionBoard(client,me,now)).missions[0].editRequest!;
+ assert.equal(await resolveGoalEdit(client,partner,id,pending.id,'approve',end),false);
+ const [goal]=(await getPartnerMissionBoard(client,partner,end)).missions;
+ assert.equal(goal.target,10);
+ assert.equal(goal.editRequest,null);
 });

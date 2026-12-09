@@ -437,3 +437,8 @@ create table if not exists partner_storage_declines (
   created_at timestamptz not null default now()
 );
 create index if not exists partner_storage_declines_inbox on partner_storage_declines(couple_id,recipient_id,created_at);
+
+-- Goal terms change only after the other partner approves a proposal.
+alter table partner_missions add column if not exists edit_request jsonb;
+alter table partner_missions add column if not exists terms_revision integer not null default 0;
+alter table partner_storage_items add column if not exists retained_after_goal_edit boolean not null default false;

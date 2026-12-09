@@ -1,13 +1,14 @@
 import {randomUUID} from 'node:crypto';
 import type {NeonQueryFunction} from '@neondatabase/serverless';
 import {allocateGoalSessionsByAssignee,type MissionGoal,type Metric} from './partner-mission-rules.ts';
+import {pendingGoalEdit,type GoalEditRequest} from './partner-goal-terms.ts';
 import {storageExpiresAt} from './storage-expiration.ts';
 type Client=NeonQueryFunction<false,false>;
 export type PartnerMissionActor={coupleId:string;userId:string;partnerId:string};
 export type RewardIcon='gift'|'ticket'|'sparkles'|'camera'|'coins'|'heart'|'crown';
 export type RewardInput={expiresOn?:string;quantity?:number;title:string;details:string;icon:RewardIcon};
 export type MissionInput={goals?:MissionGoal[];title:string;description:string;metric:Metric;target:number;startsAt:string;endsAt:string;reward:RewardInput|null;bonusMultiplier:number|null;bonusReward:RewardInput|null;failureClaim:RewardInput|null};
-export type PartnerMission=MissionInput & {endRequested?:boolean;goalProgress?:Array<MissionGoal & {value:number}>;id:string;createdAt:string;issuerId:string;assigneeId:string;status:'invited'|'active'|'declined'|'cancelled'|'settled';acceptedAt:string|null;value:number;sessionIds:string[];baseComplete:boolean;bonusComplete:boolean;expired:boolean};
+export type PartnerMission=MissionInput & {termsRevision:number;editRequest:GoalEditRequest|null;endRequested?:boolean;goalProgress?:Array<MissionGoal & {value:number}>;id:string;createdAt:string;issuerId:string;assigneeId:string;status:'invited'|'active'|'declined'|'cancelled'|'settled';acceptedAt:string|null;value:number;sessionIds:string[];baseComplete:boolean;bonusComplete:boolean;expired:boolean};
 export type StorageItem={expiresAt:string;quantityRemaining?:number;id:string;missionId:string|null;missionTitle:string;title:string;details:string;icon:RewardIcon;kind:'prize'|'bonus'|'claim'|'ask';ownerId:string;issuerId:string;status:'ready'|'requested'|'used'|'revoked'|'forfeited';createdAt:string;requestedAt:string|null};
 const iso=(v:unknown)=>v instanceof Date?v.toISOString():String(v);
 export async function partnerMissionMember(client:Client,a:PartnerMissionActor){
@@ -24,19 +25,20 @@ export async function insertPartnerMission(client:Client,a:PartnerMissionActor,i
  returning id`;
  return rows.length>0;
 }
-export async function decidePartnerMission(client:Client,a:PartnerMissionActor,id:string,decision:'accept'|'decline'|'cancel',now=new Date()){
+export async function decidePartnerMission(client:Client,a:PartnerMissionActor,id:string,decision:'accept'|'decline'|'cancel',now=new Date(),termsRevision=0){
  if(!await partnerMissionMember(client,a))return false;
  const status=decision==='accept'?'active':decision==='decline'?'declined':'cancelled';
  const results=await client.transaction(tx=>[
   tx`select user_id from profiles where user_id in (${a.userId},${a.partnerId}) order by user_id for share`,
   tx`update partner_missions m set status=${status},accepted_at=case when ${decision}='accept' then ${now.toISOString()}::timestamptz else accepted_at end,updated_at=${now.toISOString()},revision=revision+1
   from couples c,profiles p,profiles other where m.id=${id} and m.couple_id=${a.coupleId} and c.id=m.couple_id and c.unpaired_at is null and p.user_id=${a.userId} and p.couple_id=c.id and other.user_id=${a.partnerId} and other.couple_id=c.id and ${a.userId} in (c.male_id,c.female_id) and ${a.partnerId} in(c.male_id,c.female_id)
+  and (${decision}<>'accept' or (m.terms_revision=${termsRevision} and (m.edit_request is null or (m.edit_request->>'createdAt')::timestamptz<=${now.toISOString()}::timestamptz-interval '7 days' or (m.edit_request->'terms'->>'endsAt')::timestamptz<=${now.toISOString()}::timestamptz)))
   and (( ${decision} in ('accept','decline') and m.assignee_id=${a.userId} and m.status='invited' and m.ends_at>${now.toISOString()}::timestamptz and m.created_at>${now.toISOString()}::timestamptz-interval '7 days') or (${decision}='cancel' and m.status='invited' and m.issuer_id=${a.userId} and m.ends_at>${now.toISOString()}::timestamptz)) returning m.id`,
  ]);
  return results[1].length>0;
 }
 
-type MissionRow={end_requested:boolean;goals:MissionGoal[]|null;goal_progress:Array<MissionGoal & {value:number}>|null;id:string;couple_id:string;issuer_id:string;assignee_id:string;title:string;description:string;metric:Metric;target:number|string;starts_at:unknown;ends_at:unknown;reward:RewardInput|null;bonus_multiplier:number|string|null;bonus_reward:RewardInput|null;failure_claim:RewardInput|null;status:PartnerMission['status'];accepted_at:unknown;created_at:unknown;progress_value:number|string;proof_ids:string[];revision:number};
+type MissionRow={edit_request:GoalEditRequest|null;terms_revision:number;end_requested:boolean;goals:MissionGoal[]|null;goal_progress:Array<MissionGoal & {value:number}>|null;id:string;couple_id:string;issuer_id:string;assignee_id:string;title:string;description:string;metric:Metric;target:number|string;starts_at:unknown;ends_at:unknown;reward:RewardInput|null;bonus_multiplier:number|string|null;bonus_reward:RewardInput|null;failure_claim:RewardInput|null;status:PartnerMission['status'];accepted_at:unknown;created_at:unknown;progress_value:number|string;proof_ids:string[];revision:number};
 const readMissions=async(client:Client,a:PartnerMissionActor)=>await client`select m.*, exists(select 1 from partner_goal_end_requests r where r.goal_id=m.id and r.created_at>now()-interval '7 days') as end_requested from partner_missions m join couples c on c.id=m.couple_id join profiles p on p.user_id=${a.userId} and p.couple_id=c.id join profiles other on other.user_id=${a.partnerId} and other.couple_id=c.id where m.couple_id=${a.coupleId} and c.unpaired_at is null and ${a.userId} in(c.male_id,c.female_id) and ${a.partnerId} in(c.male_id,c.female_id) order by m.created_at desc` as unknown as MissionRow[];
 export async function getPartnerMissionBoard(client:Client,a:PartnerMissionActor,now=new Date()):Promise<{missions:PartnerMission[];items:StorageItem[]}>{
  if(!await partnerMissionMember(client,a))return {missions:[],items:[]};
@@ -111,7 +113,7 @@ export async function getPartnerMissionBoard(client:Client,a:PartnerMissionActor
         from partner_missions m where m.id=${m.id} and m.couple_id=${a.coupleId} and m.revision=${m.revision+1} and m.evaluation_token=${token}::uuid and m.status in ('active','settled') and ${!!reward}
         on conflict(mission_id,kind) do update set status='ready',requested_at=null where partner_storage_items.status='revoked'`;
      }),
-     tx`update partner_storage_items i set status='revoked',requested_at=null from partner_missions m where i.mission_id=m.id and m.id=${m.id} and m.couple_id=${a.coupleId} and m.revision=${m.revision+1} and m.evaluation_token=${token}::uuid and i.status in ('ready','requested') and ((i.kind='prize' and ${!prize}) or(i.kind='bonus' and ${!extra}) or(i.kind='claim' and ${!claim}))`,
+     tx`update partner_storage_items i set status='revoked',requested_at=null from partner_missions m where i.mission_id=m.id and m.id=${m.id} and m.couple_id=${a.coupleId} and m.revision=${m.revision+1} and m.evaluation_token=${token}::uuid and not i.retained_after_goal_edit and i.status in ('ready','requested') and ((i.kind='prize' and ${!prize}) or(i.kind='bonus' and ${!extra}) or(i.kind='claim' and ${!claim}))`,
     ];
    }),
   ]);
@@ -119,7 +121,7 @@ export async function getPartnerMissionBoard(client:Client,a:PartnerMissionActor
  rows=await readMissions(client,a);
  const missions=rows.map(m=>{
   const value=Number(m.progress_value),baseComplete=!!m.accepted_at&&value>=Number(m.target),bonusMultiplier=m.bonus_multiplier?Number(m.bonus_multiplier):null,bonusComplete=!!bonusMultiplier&&baseComplete&&value>=Number(m.target)*bonusMultiplier,expired=new Date(iso(m.ends_at))<=now;
-  return {endRequested:m.end_requested,goals:m.goals??undefined,goalProgress:m.goal_progress??undefined,id:m.id,title:m.title,description:m.description,metric:m.metric,target:Number(m.target),startsAt:iso(m.starts_at),endsAt:iso(m.ends_at),createdAt:iso(m.created_at),issuerId:m.issuer_id,assigneeId:m.assignee_id,status:m.status,acceptedAt:m.accepted_at?iso(m.accepted_at):null,value,sessionIds:m.proof_ids,baseComplete,bonusMultiplier,bonusComplete,expired,reward:m.reward,bonusReward:m.bonus_reward,failureClaim:m.failure_claim};
+  return {termsRevision:m.terms_revision,editRequest:expired||!['invited','active'].includes(m.status)?null:pendingGoalEdit(m.edit_request,now),endRequested:m.end_requested,goals:m.goals??undefined,goalProgress:m.goal_progress??undefined,id:m.id,title:m.title,description:m.description,metric:m.metric,target:Number(m.target),startsAt:iso(m.starts_at),endsAt:iso(m.ends_at),createdAt:iso(m.created_at),issuerId:m.issuer_id,assigneeId:m.assignee_id,status:m.status,acceptedAt:m.accepted_at?iso(m.accepted_at):null,value,sessionIds:m.proof_ids,baseComplete,bonusMultiplier,bonusComplete,expired,reward:m.reward,bonusReward:m.bonus_reward,failureClaim:m.failure_claim};
  });
  const items=await client`select i.*,m.title as mission_title,case when i.kind='claim' then m.failure_claim->>'expiresOn' end as punishment_date from partner_storage_items i left join partner_missions m on m.id=i.mission_id join couples c on c.id=i.couple_id join profiles p on p.user_id=${a.userId} and p.couple_id=c.id join profiles other on other.user_id=${a.partnerId} and other.couple_id=c.id where i.couple_id=${a.coupleId} and c.unpaired_at is null and ((i.owner_id=${a.userId} and i.status in ('ready','requested','used')) or (i.issuer_id=${a.userId} and i.status='requested')) order by i.created_at desc`;
  return {missions,items:items.flatMap(i=>{

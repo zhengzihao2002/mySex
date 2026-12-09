@@ -26,11 +26,11 @@ const MODES:Array<{mode:MinutesPlanMode;label:string;hint:string}>=[
 ];
 // i18n:end
 
-export function GoalDateRangePicker({startsAt,endsAt,onChange,plans=[],onPlanChange}:{startsAt:string;endsAt:string;onChange:(start:string,end:string)=>void;plans?:Array<{label:string;goal:MissionGoal}>;onPlanChange?:(index:number,patch:Partial<MissionGoal>)=>void}){
+export function GoalDateRangePicker({startsAt,endsAt,onChange,plans=[],onPlanChange,earliestDate}:{startsAt:string;endsAt:string;onChange:(start:string,end:string)=>void;plans?:Array<{label:string;goal:MissionGoal}>;onPlanChange?:(index:number,patch:Partial<MissionGoal>)=>void;earliestDate?:string}){
  const {t,lang}=useT(),[month,setMonth]=useState(startsAt.slice(0,7)),[choosingEnd,setChoosingEnd]=useState(false),[locked,setLocked]=useState(false),[selected,setSelected]=useState(''),[planIndex,setPlanIndex]=useState(0);
  const start=startsAt.slice(0,10),end=shift(endsAt.slice(0,10),-1);
  const [year,m]=month.split('-').map(Number),days=new Date(year,m,0).getDate(),offset=new Date(year,m-1,1).getDay();
- const today=new Date(),min=key(today),max=key(new Date(today.getFullYear(),today.getMonth(),today.getDate()+365));
+ const today=new Date(),min=earliestDate&&earliestDate<key(today)?earliestDate:key(today),max=key(new Date(today.getFullYear(),today.getMonth(),today.getDate()+365));
  const chosen=selected>=start&&selected<=end?selected:start,activeIndex=Math.min(planIndex,Math.max(0,plans.length-1)),plan=plans[activeIndex]?.goal;
  const mode=plan?minutesPlanMode(plan):'total';
  const dates=localGoalDates(startsAt,endsAt);

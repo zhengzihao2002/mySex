@@ -6,11 +6,13 @@ import {useEffect,useState} from 'react';
 import {useRouter} from 'next/navigation';
 import {ArrowDownLeft,ArrowUpRight,Check,ChevronRight,Clock3,Flag,Gift,Layers3,PackageOpen,Plus,Sparkles,Target,Timer,Waypoints} from 'lucide-react';
 import {motion} from 'motion/react';
-import {createPartnerMission,respondPartnerMission,requestPartnerGoalEnd} from '@/app/partner-mission-actions';
+import {createPartnerMission,proposePartnerGoalEdit,resolvePartnerGoalEdit,respondPartnerMission,requestPartnerGoalEnd} from '@/app/partner-mission-actions';
 import {GoalNumberInput} from './GoalNumberInput';
 import {GoalDateRangePicker,localGoalDates,minutesPlanMode,plannedTotal} from './GoalDateRangePicker';
 import {REWARD_CATALOG,rewardLabel} from '@/lib/reward-catalog';
 import {GOAL_ACTIVITIES, goalPositionLimit, type GoalActivity, type MissionGoal} from '@/lib/partner-mission-rules';
+import type {GoalTerms} from '@/lib/partner-goal-terms';
+import {dayInTz} from '@/lib/tz';
 import type {PartnerMission} from '@/lib/partner-mission-store';
 import {endOfStorageDate,storageExpirationLabel} from '@/lib/storage-expiration';
 import {useT} from './I18nProvider';
@@ -79,6 +81,7 @@ export function PartnerGoalCard({mission,meId,partnerName}:{mission:PartnerMissi
 
 function MissionCard({mission:m,meId,partnerName,date,now}:{mission:PartnerMission;meId:string;partnerName:string;date:(s:string)=>string;now:number}){
   const {t,lang}=useT(),action=useRun();const [confirmEnd,setConfirmEnd]=useState(false);
+  const [edit,setEdit]=useState(false);
   const windowDate=(instant:string,end=false)=>m.goals?.some(g=>g.dateOnly)?new Intl.DateTimeFormat(lang==='zh'?'zh-CN':'en-US',{timeZone:m.goals[0].timeZone??Intl.DateTimeFormat().resolvedOptions().timeZone,year:'numeric',month:'short',day:'numeric'}).format(new Date(Date.parse(instant)-(end?1:0))):date(instant);
   const mine=m.issuerId===meId,metric=METRICS.find(x=>x.key===m.metric)!;
   const ratio=Math.min(1,m.value/m.target),bonusTarget=m.bonusMultiplier?m.target*m.bonusMultiplier:null;
@@ -98,10 +101,14 @@ function MissionCard({mission:m,meId,partnerName,date,now}:{mission:PartnerMissi
       {m.baseComplete&&!m.reward&&!m.bonusReward&&<p className="mt-3 text-sm text-luteal">{t('Target reached. A moment worth celebrating.')}</p>}
       {m.baseComplete&&m.sessionIds.length>0&&<details className="mt-3 rounded-2xl border border-line/60 p-3 text-xs text-ink-2"><summary className="min-h-6 cursor-pointer">{t('Saved record proof')} · {m.sessionIds.length}</summary><div className="mt-2 flex flex-wrap gap-2">{m.sessionIds.map((id,index)=><Link key={id} href={`/insights?session=${id}`} className="chip">{t('Record {n}',{n:index+1})}</Link>)}</div></details>}
       <FormError error={action.error}/>
-      {invite&&!mine&&<div className="mt-4 grid grid-cols-2 gap-2"><button className="btn-ghost" disabled={action.pending} onClick={()=>action.run(()=>respondPartnerMission(m.id,'decline'))}>{t('Decline')}</button><button className="btn-primary" disabled={action.pending} onClick={()=>action.run(()=>respondPartnerMission(m.id,'accept'))}>{t('Join goal')}</button></div>}
+      {invite&&!mine&&<div className="mt-4 grid grid-cols-2 gap-2"><button className="btn-ghost" disabled={action.pending} onClick={()=>action.run(()=>respondPartnerMission(m.id,'decline'))}>{t('Decline')}</button><button className="btn-primary" disabled={action.pending||!!m.editRequest} onClick={()=>action.run(()=>respondPartnerMission(m.id,'accept',m.termsRevision))}>{t('Join goal')}</button></div>}
+      {m.editRequest?<Link href="/inbox" className="mt-3 inline-flex min-h-11 items-center text-sm text-rose-2">{t('Goal changes pending · View Inbox')}</Link>:mine&&(invite||live)&&<button type="button" className="btn-ghost mt-3 w-full" onClick={()=>setEdit(true)}>{t('Propose goal changes')}</button>}
       {live&&m.endRequested&&<Link href="/inbox" className="mt-3 inline-flex min-h-11 items-center text-sm text-rose-2">{t('End request pending · View Inbox')}</Link>}
       {(!m.endRequested&&live||invite&&mine)&&<button className="mt-3 min-h-11 w-full text-xs text-ink-3" disabled={action.pending} onClick={()=>setConfirmEnd(true)}>{invite?t('Withdraw invitation'):t('Request to end goal')}</button>}
     </div>
+    <Sheet open={edit} onClose={()=>setEdit(false)} stableHeight title={t('Propose goal changes')}>
+      {edit&&<MissionCreator initial={m} partnerName={partnerName} onDone={()=>setEdit(false)}/>}
+    </Sheet>
     <Sheet open={confirmEnd} onClose={()=>setConfirmEnd(false)} title={invite?t('Withdraw invitation'):t('Request to end goal')}><p className="mb-4 text-sm text-ink-2">{invite?t('Withdraw this invitation before your partner joins.'):t('Your partner will get a request in Inbox. The goal continues until they agree. Earned items stay in Storage.')}</p><div className="grid grid-cols-2 gap-2"><button className="btn-ghost" onClick={()=>setConfirmEnd(false)}>{t('Keep goal')}</button><button className="btn-primary" disabled={action.pending} onClick={async()=>{if(await action.run(()=>invite?respondPartnerMission(m.id,'cancel'):requestPartnerGoalEnd(m.id))){setConfirmEnd(false);}}}>{invite?t('Withdraw invitation'):t('Send request')}</button></div><FormError error={action.error}/></Sheet>
   </article>;
 }
@@ -114,10 +121,54 @@ function uniformDaily(goal:MissionGoal){
 function EmptyOutcome({label,text}:{label:string;text:string}){return <div className="mt-3 flex items-center gap-3 rounded-2xl border border-dashed border-line/70 p-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-ink-3"><Gift size={16}/></span><div><p className="text-[10px] text-ink-3">{label}</p><p className="text-sm text-ink-2">{text}</p></div></div>;}
 function RewardLine({reward,label}:{reward:{title:string;details:string;icon:string;quantity?:number;expiresOn?:string};label:string}){const {t,lang}=useT();return <div className="mt-3 flex items-start gap-3 rounded-2xl border border-line/70 bg-bg/20 p-3"><RewardToken small icon={reward.icon}/><div className="min-w-0"><p className="text-[10px] text-ink-3">{label}</p><p className="break-words text-sm font-semibold">{rewardLabel(reward.title,t)}{(reward.quantity??1)>1&& ` ×${reward.quantity}`}</p>{reward.details&&<p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-ink-2">{reward.details}</p>}{reward.expiresOn&&<p className="mt-2 text-xs text-ink-3">{t('Expires on {date}',{date:storageExpirationLabel(endOfStorageDate(reward.expiresOn),lang)})}</p>}</div></div>;}
 
-function MissionCreator({partnerName,onDone}:{partnerName:string;onDone:()=>void}){
+function savedReward(reward:GoalTerms['reward']):Reward {
+  if(!reward)return {...blankReward(),catalogKey:'nothing'};
+  const money=/^Money contribution · (USD|CNY|EUR|GBP) (\d+(?:\.\d+)?)$/.exec(reward.title);
+  if(money)return {...reward,catalogKey:'contribution',currency:money[1],amount:Number(money[2])};
+  const preset=REWARD_CATALOG.find(([key,title,icon])=>key!=='nothing'&&key!=='custom'&&title===reward.title&&icon===reward.icon);
+  return {...reward,catalogKey:preset?.[0]??'custom'};
+}
+
+export function GoalEditCard({mission,meId}:{mission:PartnerMission;meId:string}) {
+  const {t}=useT(),action=useRun();
+  const request=mission.editRequest;
+  if(!request)return null;
+  const outgoing=mission.issuerId===meId;
+  const respond=(decision:'approve'|'decline'|'withdraw')=>action.run(()=>resolvePartnerGoalEdit(mission.id,request.id,decision));
+  return <article className="card space-y-4">
+    <h3 className="font-display text-xl">{t(outgoing?'Waiting for your partner':'Review proposed goal changes')}</h3>
+    <p className="text-sm text-ink-2">{t('The current goal stays in effect until the changes are approved. Items already earned stay in Storage.')}</p>
+    <details className="rounded-2xl border border-line p-3"><summary className="text-sm">{t('Current goal terms')}</summary><TermsSummary terms={mission}/></details>
+    <div className="rounded-2xl border border-rose/30 p-3"><h4 className="text-sm font-semibold">{t('Proposed goal terms')}</h4><TermsSummary terms={request.terms}/></div>
+    <FormError error={action.error}/>
+    {outgoing?<button type="button" className="btn-ghost w-full" disabled={action.pending} onClick={()=>respond('withdraw')}>{t('Withdraw changes')}</button>:
+      <div className="grid grid-cols-2 gap-2"><button type="button" className="btn-ghost" disabled={action.pending} onClick={()=>respond('decline')}>{t('Decline')}</button><button type="button" className="btn-primary" disabled={action.pending} onClick={()=>respond('approve')}>{t('Approve changes')}</button></div>}
+  </article>;
+}
+
+function TermsSummary({terms}:{terms:GoalTerms}) {
+  const {t,lang}=useT();
+  const goals=terms.goals??[{kind:'intercourse' as const,metric:terms.metric,target:terms.target}];
+  const calendar=goals[0].dateOnly;
+  const date=(instant:string,end=false)=>new Date(Date.parse(instant)-(calendar&&end?1:0)).toLocaleString(lang==='zh'?'zh-CN':'en',{
+    year:'numeric',month:'short',day:'numeric',...(calendar?{timeZone:goals[0].timeZone??'UTC'}:{hour:'numeric',minute:'2-digit'}),
+  });
+  return <div className="mt-3 space-y-2">
+    <p className="text-xs text-ink-3">{date(terms.startsAt)} → {date(terms.endsAt,true)}</p>
+    {goals.map((goal,index)=><div key={index} className="rounded-xl bg-bg/40 p-2 text-sm">
+      {t(GOAL_ACTIVITY_LABELS[goal.kind])} · {goal.target} {t(METRICS.find(metric=>metric.key===goal.metric)!.short)}
+      {goal.dailyTargets&&<details className="mt-1 text-xs text-ink-3"><summary>{t('View daily plan')}</summary><ul className="mt-2 grid grid-cols-2 gap-1">{Object.entries(goal.dailyTargets).sort().map(([day,minutes])=><li key={day}>{day} · {minutes} {t('min')}</li>)}</ul></details>}
+    </div>)}
+    {terms.reward?<RewardLine reward={terms.reward} label={t('Reward')}/>:<EmptyOutcome label={t('Reward')} text={t('No reward')}/>}
+    {terms.bonusReward&&<RewardLine reward={terms.bonusReward} label={`${t('Bonus Reward')} · ×${terms.bonusMultiplier}`}/>}
+    {terms.failureClaim?<RewardLine reward={terms.failureClaim} label={t('Punishment')}/>:<EmptyOutcome label={t('Punishment')} text={t('No punishment')}/>}
+  </div>;
+}
+
+function MissionCreator({partnerName,onDone,initial}:{partnerName:string;onDone:()=>void;initial?:PartnerMission}){
   const {t}=useT(),action=useRun();
   // Minute goals start as "same each day"; the calendar's Minutes plan switches modes.
-  const [goals,setGoals]=useState<MissionGoal[]>([{kind:'intercourse',metric:'active_minutes',target:30,perDay:30}]);
+  const [goals,setGoals]=useState<MissionGoal[]>(()=>initial?.goals?.map(g=>({...g,dailyTargets:g.perDay!==undefined&&g.dailyTargets&&Object.values(g.dailyTargets).every(n=>n===g.perDay)?undefined:g.dailyTargets}))??(initial?[{kind:'intercourse',metric:initial.metric,target:initial.target}]:[{kind:'intercourse',metric:'active_minutes',target:30,perDay:30}]));
   const metric=goals[0].metric,target=String(goals[0].target);
   const minutes=(metric:Metric)=>metric==='active_minutes'||metric==='total_minutes';
   const changeGoal=(index:number,patch:Partial<MissionGoal>)=>setGoals(previous=>previous.map((g,i)=>{
@@ -130,14 +181,27 @@ function MissionCreator({partnerName,onDone}:{partnerName:string;onDone:()=>void
     if(patch.kind&&g.metric==='positions')next.target=3;
     return next;
   }));
-  const [starts,setStarts]=useState(()=>localDate(new Date()).slice(0,10)+'T00:00'),[ends,setEnds]=useState(()=>localDate(new Date(Date.now()+7*86400000)).slice(0,10)+'T00:00');
+  const deviceZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const savedZone=initial?.goals?.[0]?.timeZone??deviceZone;
+  const startDay=initial?dayInTz(initial.startsAt,savedZone):localDate(new Date()).slice(0,10);
+  const endDay=initial?dayInTz(initial.endsAt,savedZone):localDate(new Date(Date.now()+7*86400000)).slice(0,10);
+  const [starts,setStarts]=useState(startDay+'T00:00'),[ends,setEnds]=useState(endDay+'T00:00');
   const dates=localGoalDates(starts,ends);
   const minutePlans=goals.map((g,i)=>({g,i})).filter(({g})=>minutes(g.metric));
-  const [bonusOn,setBonusOn]=useState(false),[multiplier,setMultiplier]=useState('2');
-  const [prize,setPrize]=useState<Reward>(blankReward),[bonus,setBonus]=useState<Reward>(blankReward),[claim,setClaim]=useState<Reward>(blankReward);
-  return <form className="space-y-5" onSubmit={async e=>{e.preventDefault();const start=new Date(starts),end=new Date(ends);if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start){action.setError(t('Choose an end time after the start.'));return;}if(await action.run(()=>createPartnerMission({dateOnly:true,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,goals,metric,target:Number(target),startsAt:start.toISOString(),endsAt:end.toISOString(),outcomesRequired:true,reward:prize,bonusMultiplier:bonusOn&&bonus.catalogKey!=='nothing'?Number(multiplier):undefined,bonusReward:bonusOn?bonus:undefined,failureClaim:claim})))onDone();}}>
-    <div className="rounded-2xl border border-rose/20 bg-rose/5 p-4 text-sm leading-relaxed text-ink-2">{t('A personal invitation for {name}. Once they join, records saved inside the goal dates count.',{name:partnerName})}</div>
-    <GoalDateRangePicker startsAt={starts} endsAt={ends} onChange={(start,end)=>{setStarts(start);setEnds(end);}} plans={minutePlans.map(({g,i})=>({label:`${i+1}. ${t(GOAL_ACTIVITY_LABELS[g.kind])} · ${t(METRICS.find(m=>m.key===g.metric)!.short)}`,goal:g}))} onPlanChange={(planIndex,patch)=>{const original=minutePlans[planIndex];if(original)changeGoal(original.i,patch);}}/>
+  const [bonusOn,setBonusOn]=useState(!!initial?.bonusReward),[multiplier,setMultiplier]=useState(String(initial?.bonusMultiplier??2));
+  const [prize,setPrize]=useState<Reward>(()=>initial?savedReward(initial.reward):blankReward()),[bonus,setBonus]=useState<Reward>(()=>initial?.bonusReward?savedReward(initial.bonusReward):blankReward()),[claim,setClaim]=useState<Reward>(()=>initial?savedReward(initial.failureClaim):blankReward());
+  return <form className="space-y-5" onSubmit={async e=>{
+    e.preventDefault();
+    const sameStart=!!initial&&starts===startDay+'T00:00',sameEnd=!!initial&&ends===endDay+'T00:00';
+    const start=new Date(sameStart?initial!.startsAt:starts),end=new Date(sameEnd?initial!.endsAt:ends);
+    if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start){action.setError(t('Choose an end time after the start.'));return;}
+    const input={dateOnly:sameStart&&sameEnd?!!initial?.goals?.[0]?.dateOnly:true,timeZone:sameStart&&sameEnd?savedZone:deviceZone,
+      goals,metric,target:Number(target),startsAt:start.toISOString(),endsAt:end.toISOString(),outcomesRequired:true,reward:prize,
+      bonusMultiplier:bonusOn&&bonus.catalogKey!=='nothing'?Number(multiplier):undefined,bonusReward:bonusOn?bonus:undefined,failureClaim:claim};
+    if(await action.run(()=>initial?proposePartnerGoalEdit(initial.id,initial.termsRevision,input):createPartnerMission(input)))onDone();
+  }}>
+    <div className="rounded-2xl border border-rose/20 bg-rose/5 p-4 text-sm leading-relaxed text-ink-2">{initial?t('The current goal stays in effect until the changes are approved. Items already earned stay in Storage.'):t('A personal invitation for {name}. Once they join, records saved inside the goal dates count.',{name:partnerName})}</div>
+    <GoalDateRangePicker earliestDate={initial?startDay:undefined} startsAt={starts} endsAt={ends} onChange={(start,end)=>{setStarts(start);setEnds(end);}} plans={minutePlans.map(({g,i})=>({label:`${i+1}. ${t(GOAL_ACTIVITY_LABELS[g.kind])} · ${t(METRICS.find(m=>m.key===g.metric)!.short)}`,goal:g}))} onPlanChange={(planIndex,patch)=>{const original=minutePlans[planIndex];if(original)changeGoal(original.i,patch);}}/>
     <fieldset className="space-y-3"><legend className="label">{t('Meet all of these targets')}</legend>{goals.map((g,index)=><div key={index} className="rounded-2xl border border-line bg-bg/30 p-3">{index>0&&<p className="mb-2 text-xs font-bold text-rose-2">{t('Also complete')}</p>}<div className="grid grid-cols-2 gap-2"><label className="label">{t('Activity')}<select className="input mt-1" value={g.kind} onChange={e=>changeGoal(index,{kind:e.target.value as MissionGoal['kind']})}>{GOAL_ACTIVITIES.map(kind=><option key={kind} value={kind}>{t(GOAL_ACTIVITY_LABELS[kind])}</option>)}</select></label><label className="label">{t('Measure')}<select className="input mt-1" value={g.metric} onChange={e=>changeGoal(index,{metric:e.target.value as Metric})}>{METRICS.map(m=><option key={m.key} value={m.key}>{t(m.short)}</option>)}</select></label></div>{!minutes(g.metric)&&<label className="label mt-2">{t('Target')}<GoalNumberInput key={g.metric+g.kind} aria-label={t('Target')} className="input mt-1" required min="1" step="1" max={g.metric==='positions'?Math.floor(goalPositionLimit(g.kind)/(bonusOn&&bonus.catalogKey!=='nothing'?Number(multiplier)||2:1)):100000} value={g.target} onValueChange={value=>changeGoal(index,{target:value})}/></label>}{minutes(g.metric)&&<p className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-bg/40 px-3 py-2 text-xs text-ink-3"><span>{t(minutesPlanMode(g)==='total'?'Whole period':minutesPlanMode(g)==='uniform'?'Same each day':'Each day')} · {t('set in Minutes plan above')}</span><b className="shrink-0 tabular-nums text-rose-2">{plannedTotal(g,dates)} {t('min')}</b></p>}{index>0&&<button type="button" className="mt-2 text-xs text-ink-3" onClick={()=>setGoals(previous=>previous.filter((_,i)=>i!==index))}>{t('Remove condition')}</button>}</div>)}{goals.length<8&&<button type="button" className="btn-ghost w-full" onClick={()=>setGoals(previous=>[...previous,{kind:'intercourse',metric:'sessions',target:1}])}>+ {t('Add another condition')}</button>}</fieldset>
 
     <p className="text-xs leading-relaxed text-ink-3">{t('Choose Either activity to count oral and intercourse toward the same target. Records inside the goal dates count once your partner joins; save them before the deadline. Active minutes exclude breaks.')}</p>
@@ -151,7 +215,7 @@ function MissionCreator({partnerName,onDone}:{partnerName:string;onDone:()=>void
       </label>}
     </OutcomeEditor>
     <p className="text-xs leading-relaxed text-ink-3">{t('{name} sees the reward, bonus reward, and punishment in the invitation. All items need the other partner’s approval to use. No automatic payments, deletions or protection changes.',{name:partnerName})}</p>
-    <FormError error={action.error}/><button className="btn-primary w-full" disabled={action.pending}><Gift size={17}/>{action.pending?t('Sending…'):t('Seal & send invitation')}</button>
+    <FormError error={action.error}/><button className="btn-primary w-full" disabled={action.pending}><Gift size={17}/>{action.pending?t('Sending…'):t(initial?'Send changes for approval':'Seal & send invitation')}</button>
   </form>;
 }
 function OutcomeEditor({label,subtitle,enabled,setEnabled,value,onChange,children}:{label:string;subtitle:string;enabled:boolean;setEnabled?:(v:boolean)=>void;value:Reward;onChange:(v:Reward)=>void;children?:React.ReactNode}){

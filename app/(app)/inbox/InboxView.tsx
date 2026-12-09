@@ -6,7 +6,7 @@ import type {ItemAsk} from '@/lib/partner-item-asks';
 import {rewardLabel} from '@/lib/reward-catalog';
 import {ItemDetails} from '@/components/PartnerStorage';
 import type {PartnerMission,StorageItem} from '@/lib/partner-mission-store';
-import {PartnerGoalCard} from '@/components/PartnerMissions';
+import {GoalEditCard,PartnerGoalCard} from '@/components/PartnerMissions';
 import { SymbolIcon } from '@/components/SymbolIcon';
 
 import Link from 'next/link';
@@ -25,8 +25,9 @@ import { useRun } from '@/components/useRun';
 import { dayInTz } from '@/lib/tz';
 import type { SessionDeletionRequest, SessionEditNotice, SessionEditRequest } from '@/lib/types';
 
-export function InboxView({ requests, notices, edits, meId, partnerName, storageRequests=[], goalEndRequests=[], itemAsks=[], storageDeclines=[], goalInvites=[], declinedGoals=[] }: {
+export function InboxView({ requests, notices, edits, meId, partnerName, storageRequests=[], goalEndRequests=[], itemAsks=[], storageDeclines=[], goalInvites=[], declinedGoals=[], goalEdits=[] }: {
   goalInvites?:PartnerMission[];
+  goalEdits?:PartnerMission[];
   declinedGoals?:PartnerMission[];
   storageDeclines?:Array<{id:string;title:string;reason:string}>;
   itemAsks?:ItemAsk[];
@@ -48,7 +49,7 @@ export function InboxView({ requests, notices, edits, meId, partnerName, storage
     {title:t('Unread replies and updates'),items:items.filter(i=>i.type==='notice'||i.value.status!=='pending')},
   ];
   const hasInboxItems = items.length > 0 || storageRequests.length > 0 || goalEndRequests.length > 0 || goalInvites.length > 0 || declinedGoals.length > 0
-    || itemAsks.length > 0 || storageDeclines.length > 0;
+    || goalEdits.length > 0 || itemAsks.length > 0 || storageDeclines.length > 0;
   return (
     <div className="space-y-5 pt-2" data-motion>
       <header className="flex items-center gap-2">
@@ -58,6 +59,9 @@ export function InboxView({ requests, notices, edits, meId, partnerName, storage
           <RefreshCw size={18} className={refreshing ? 'animate-spin' : ''} />
         </button>
       </header>
+      {goalEdits.length>0&&<section className="space-y-3"><h2 className="font-display text-xl">{t('Goal edit requests')}</h2>
+        {goalEdits.map(mission=><GoalEditCard key={mission.editRequest!.id} mission={mission} meId={meId}/>)}
+      </section>}
       {goalInvites.length>0&&<section className="space-y-3"><h2 className="font-display text-xl">{t('Goal invitations')}</h2>
         {goalInvites.map(mission=><PartnerGoalCard key={mission.id} mission={mission} meId={meId} partnerName={partnerName}/>)}
       </section>}
