@@ -365,3 +365,19 @@ test('declined, withdrawn and expired goal edits cannot change the goal',async()
  assert.equal(goal.target,10);
  assert.equal(goal.editRequest,null);
 });
+
+
+test('a goal edit accepts the full 14-day local lookback and rejects an earlier new start',async()=>{
+ const id=await active();
+ const now=new Date('2026-01-01T23:30:00Z');
+ const zone='America/New_York';
+ // In New York, Jan 1 minus 14 calendar days is December 18.
+ assert.equal(await proposeGoalEdit(client,me,id,0,{...input,startsAt:'2025-12-18T04:59:59.999Z'},now,zone),false);
+ const startsAt='2025-12-18T05:00:00.000Z';
+ assert(await proposeGoalEdit(client,me,id,0,{...input,startsAt},now,zone));
+ const [goal]=(await getPartnerMissionBoard(client,partner,now)).missions;
+ assert.equal(goal.startsAt,input.startsAt);
+ assert.equal(goal.editRequest?.terms.startsAt,startsAt);
+ assert(await resolveGoalEdit(client,partner,id,goal.editRequest!.id,'approve',now));
+ assert.equal((await getPartnerMissionBoard(client,partner,now)).missions[0].startsAt,startsAt);
+});

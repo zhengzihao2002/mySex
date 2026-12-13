@@ -3,10 +3,15 @@ import type {NeonQueryFunction} from '@neondatabase/serverless';
 import {getPartnerMissionBoard, type PartnerMissionActor} from './partner-mission-store.ts';
 import type {GoalEditRequest, GoalTerms} from './partner-goal-terms.ts';
 
+import {earliestGoalDate} from './goal-schedule.ts';
+import {safeTz} from './tz.ts';
+
 type Client = NeonQueryFunction<false, false>;
 
-export async function proposeGoalEdit(client:Client, actor:PartnerMissionActor, id:string, termsRevision:number, terms:GoalTerms, now=new Date()) {
+export async function proposeGoalEdit(client:Client, actor:PartnerMissionActor, id:string, termsRevision:number, terms:GoalTerms, now=new Date(), timeZone=terms.goals?.[0]?.timeZone??'UTC') {
   const request:GoalEditRequest = {id:randomUUID(), createdAt:now.toISOString(), terms};
+  const zone=safeTz(timeZone);
+  const earliest=earliestGoalDate(now,zone);
   const rows = await client`update partner_missions m set edit_request=${JSON.stringify(request)}::jsonb
     from couples c, profiles issuer, profiles assignee
     where m.id=${id} and m.couple_id=${actor.coupleId} and m.issuer_id=${actor.userId} and m.assignee_id=${actor.partnerId}
@@ -14,7 +19,7 @@ export async function proposeGoalEdit(client:Client, actor:PartnerMissionActor, 
       and issuer.user_id=m.issuer_id and issuer.couple_id=c.id and assignee.user_id=m.assignee_id and assignee.couple_id=c.id
       and m.terms_revision=${termsRevision} and m.status in ('invited','active') and m.ends_at>${request.createdAt}::timestamptz
       and (m.status='active' or m.created_at>${request.createdAt}::timestamptz-interval '7 days')
-      and ${terms.startsAt}::timestamptz>=least(m.starts_at,${request.createdAt}::timestamptz-interval '1 day')
+      and (${terms.startsAt}::timestamptz=m.starts_at or (${terms.startsAt}::timestamptz at time zone ${zone})::date>=${earliest}::date)
       and ${terms.endsAt}::timestamptz>${request.createdAt}::timestamptz
       and (m.edit_request is null or (m.edit_request->>'createdAt')::timestamptz<=${request.createdAt}::timestamptz-interval '7 days'
         or (m.edit_request->'terms'->>'endsAt')::timestamptz<=${request.createdAt}::timestamptz)

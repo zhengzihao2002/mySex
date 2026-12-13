@@ -274,4 +274,6 @@ export const partnerMissionZh: Record<string, string> = {
   "Approve changes": "同意修改",
   "Send changes for approval": "发送修改申请",
   "Goal edit requests": "目标修改申请",
+  "Choose a start date within the past two weeks.": "请选择两周内的开始日期。",
+  "Choose an end date of today or later.": "请选择今天或之后的结束日期。",
 };

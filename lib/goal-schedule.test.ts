@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {goalDays,scheduledGoal} from './goal-schedule.ts';
+import {earliestGoalDate,goalDays,scheduledGoal} from './goal-schedule.ts';
 import {progressForGoals} from './partner-mission-rules.ts';
 test('daily minutes become one cumulative seven-day target, with midnight end excluded',()=>{
  const start='2026-11-17T05:00:00Z',end='2026-11-24T05:00:00Z';
@@ -21,4 +21,11 @@ test('individually chosen partial-day targets sum to one cumulative goal; out-of
 test('days across month boundaries and daylight saving remain editable without duplication',()=>{
  const goal=scheduledGoal({kind:'oral',metric:'active_minutes',target:10,perDay:10,dailyTargets:{'2026-11-01':0}},'2026-10-31T04:00:00Z','2026-11-03T05:00:00Z','America/New_York');
  assert.equal(goal.target,20);assert.equal(Object.keys(goal.dailyTargets!).length,3);
+});
+
+
+test('the goal lookback is 14 local calendar days, even across a clock change',()=>{
+ const now=new Date('2026-03-12T02:00:00Z');
+ assert.equal(earliestGoalDate(now,'America/New_York'),'2026-02-25');
+ assert.equal(earliestGoalDate(now,'UTC'),'2026-02-26');
 });

@@ -1,7 +1,7 @@
 'use client';
 import {useState} from 'react';
 import {ChevronLeft,ChevronRight,CalendarDays} from 'lucide-react';
-import {goalDates} from '@/lib/goal-schedule';
+import {earliestGoalDate,goalDates} from '@/lib/goal-schedule';
 import type {MissionGoal} from '@/lib/partner-mission-rules';
 import {GoalNumberInput} from './GoalNumberInput';
 import {useT} from './I18nProvider';
@@ -26,11 +26,12 @@ const MODES:Array<{mode:MinutesPlanMode;label:string;hint:string}>=[
 ];
 // i18n:end
 
-export function GoalDateRangePicker({startsAt,endsAt,onChange,plans=[],onPlanChange,earliestDate}:{startsAt:string;endsAt:string;onChange:(start:string,end:string)=>void;plans?:Array<{label:string;goal:MissionGoal}>;onPlanChange?:(index:number,patch:Partial<MissionGoal>)=>void;earliestDate?:string}){
+export function GoalDateRangePicker({startsAt,endsAt,onChange,plans=[],onPlanChange,originalStartDate}:{startsAt:string;endsAt:string;onChange:(start:string,end:string)=>void;plans?:Array<{label:string;goal:MissionGoal}>;onPlanChange?:(index:number,patch:Partial<MissionGoal>)=>void;originalStartDate?:string}){
  const {t,lang}=useT(),[month,setMonth]=useState(startsAt.slice(0,7)),[choosingEnd,setChoosingEnd]=useState(false),[locked,setLocked]=useState(false),[selected,setSelected]=useState(''),[planIndex,setPlanIndex]=useState(0);
  const start=startsAt.slice(0,10),end=shift(endsAt.slice(0,10),-1);
  const [year,m]=month.split('-').map(Number),days=new Date(year,m,0).getDate(),offset=new Date(year,m-1,1).getDay();
- const today=new Date(),min=earliestDate&&earliestDate<key(today)?earliestDate:key(today),max=key(new Date(today.getFullYear(),today.getMonth(),today.getDate()+365));
+ const today=new Date(),min=earliestGoalDate(today,Intl.DateTimeFormat().resolvedOptions().timeZone),max=key(new Date(today.getFullYear(),today.getMonth(),today.getDate()+365));
+ const firstMonth=(originalStartDate&&originalStartDate<min?originalStartDate:min).slice(0,7);
  const chosen=selected>=start&&selected<=end?selected:start,activeIndex=Math.min(planIndex,Math.max(0,plans.length-1)),plan=plans[activeIndex]?.goal;
  const mode=plan?minutesPlanMode(plan):'total';
  const dates=localGoalDates(startsAt,endsAt);
@@ -56,9 +57,9 @@ export function GoalDateRangePicker({startsAt,endsAt,onChange,plans=[],onPlanCha
  return <section className="rounded-2xl border border-line bg-bg/30 p-3" aria-label={t('Goal date range')}>
   <div className="mb-2 flex items-center gap-2 text-sm font-semibold"><CalendarDays size={16}/>{t('Choose the goal dates')}{locked&&<button type="button" className="ml-auto min-h-11 px-1 text-xs font-normal text-rose-2" onClick={()=>{setLocked(false);setChoosingEnd(false);}}>{t('Change dates')}</button>}</div>
   <div className="mb-3 grid grid-cols-2 gap-2 text-xs"><div className={`rounded-xl border p-2 ${!locked&&!choosingEnd?'border-rose/50':'border-line'}`}><p className="text-ink-3">{t('Start date')}</p><b>{format(start,{month:'short',day:'numeric',year:'numeric'})}</b></div><div className={`rounded-xl border p-2 ${choosingEnd?'border-rose/50':'border-line'}`}><p className="text-ink-3">{t('End date')}</p><b>{format(end,{month:'short',day:'numeric',year:'numeric'})}</b></div></div>
-  <div className="mb-2 flex items-center justify-between"><button type="button" className="flex h-10 w-10 items-center justify-center rounded-full bg-surface-2 disabled:opacity-30" aria-label={t('Previous month')} disabled={month<=(locked?start.slice(0,7):min.slice(0,7))} onClick={()=>move(-1)}><ChevronLeft size={16}/></button><b className="text-sm">{format(month+'-01',{month:'long',year:'numeric'})}</b><button type="button" className="flex h-10 w-10 items-center justify-center rounded-full bg-surface-2 disabled:opacity-30" aria-label={t('Next month')} disabled={month>=(locked?end.slice(0,7):max.slice(0,7))} onClick={()=>move(1)}><ChevronRight size={16}/></button></div>
+  <div className="mb-2 flex items-center justify-between"><button type="button" className="flex h-10 w-10 items-center justify-center rounded-full bg-surface-2 disabled:opacity-30" aria-label={t('Previous month')} disabled={month<=(locked?start.slice(0,7):firstMonth)} onClick={()=>move(-1)}><ChevronLeft size={16}/></button><b className="text-sm">{format(month+'-01',{month:'long',year:'numeric'})}</b><button type="button" className="flex h-10 w-10 items-center justify-center rounded-full bg-surface-2 disabled:opacity-30" aria-label={t('Next month')} disabled={month>=(locked?end.slice(0,7):max.slice(0,7))} onClick={()=>move(1)}><ChevronRight size={16}/></button></div>
   <div className="grid grid-cols-7 gap-1 text-center text-[10px] text-ink-3">{(lang==='zh'?['日','一','二','三','四','五','六']:['S','M','T','W','T','F','S']).map((d,i)=><span key={i} className="py-1">{d}</span>)}</div>
-  <div className="grid grid-cols-7 gap-1">{Array.from({length:offset},(_,i)=><span key={'blank'+i}/>)}{Array.from({length:days},(_,i)=>{const date=`${month}-${pad(i+1)}`,edge=date===start||date===end,inside=date>=start&&date<=end;return <button type="button" key={date} disabled={date<min||date>max||(locked&&!inside)} aria-label={format(date,{month:'long',day:'numeric',year:'numeric'})} aria-pressed={inside} onClick={()=>choose(date)} className={`flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl text-sm tabular-nums disabled:opacity-25 ${editingDays&&date===chosen?'ring-2 ring-rose-2 ring-offset-1 ring-offset-bg ':''}${edge?'bg-rose text-white':inside?'bg-rose/15 text-rose-2':'bg-surface-2/60 text-ink-2'}`}><span>{i+1}</span>{showMinutes&&inside&&<span className="text-[9px] leading-tight">{plannedMinutes(plan!,date)}</span>}</button>;})}</div>
+  <div className="grid grid-cols-7 gap-1">{Array.from({length:offset},(_,i)=><span key={'blank'+i}/>)}{Array.from({length:days},(_,i)=>{const date=`${month}-${pad(i+1)}`,edge=date===start||date===end,inside=date>=start&&date<=end;return <button type="button" key={date} disabled={locked?!inside:date>max||(date<min&&date!==originalStartDate)} aria-label={format(date,{month:'long',day:'numeric',year:'numeric'})} aria-pressed={inside} onClick={()=>choose(date)} className={`flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl text-sm tabular-nums disabled:opacity-25 ${editingDays&&date===chosen?'ring-2 ring-rose-2 ring-offset-1 ring-offset-bg ':''}${edge?'bg-rose text-white':inside?'bg-rose/15 text-rose-2':'bg-surface-2/60 text-ink-2'}`}><span>{i+1}</span>{showMinutes&&inside&&<span className="text-[9px] leading-tight">{plannedMinutes(plan!,date)}</span>}</button>;})}</div>
   <p className="mt-3 text-xs text-rose-2" aria-live="polite">{hint}</p>
   {plan&&<div className="mt-3 space-y-3 rounded-xl border border-line bg-bg/30 p-3">
    <p className="text-sm font-semibold">{t('Minutes plan')}</p>

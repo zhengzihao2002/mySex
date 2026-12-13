@@ -4,8 +4,8 @@ import {revalidatePath} from 'next/cache';
 import {requireCouple} from '@/lib/data';
 import {db} from '@/lib/db';
 import {endOfStorageDate} from '@/lib/storage-expiration';
-import {safeTz} from '@/lib/tz';
-import {scheduledGoal} from '@/lib/goal-schedule';
+import {dayInTz,safeTz} from '@/lib/tz';
+import {earliestGoalDate,scheduledGoal} from '@/lib/goal-schedule';
 import {createItemAsk,resolveItemAsk,removeItemAsk} from '@/lib/partner-item-asks';
 import {REWARD_CATALOG,catalogReward} from '@/lib/reward-catalog';
 import {proposeGoalEdit,resolveGoalEdit} from '@/lib/partner-goal-edit';
@@ -16,10 +16,10 @@ import type {ActionResult} from '@/lib/types';
 import {insertPartnerMission,decidePartnerMission,changeStorageItem,forfeitStorageItem,dismissDeclinedMission,type PartnerMissionActor} from '@/lib/partner-mission-store';
 const reward=z.object({quantity:z.number().int().min(1).max(999).default(1),amount:z.number().finite().min(0.01).multipleOf(0.01).max(1000000).optional(),currency:z.enum(['USD','CNY','EUR','GBP']).optional(),catalogKey:z.string().max(40).optional(),title:z.string().trim().max(100).default(''),details:z.string().trim().max(600).default(''),icon:z.string().optional()});
 const goal=z.object({dailyTargets:z.record(z.string().regex(/^\d{4}-\d{2}-\d{2}$/),z.number().finite().min(0).max(1440)).optional(),perDay:z.number().finite().positive().max(1440).optional(),kind:z.enum(GOAL_ACTIVITIES),metric:z.enum(['active_minutes','total_minutes','sessions','positions']),target:z.number().finite().positive().max(1000000)});
-const schema=z.object({editing:z.boolean().default(false),outcomesRequired:z.boolean().default(false),dateOnly:z.boolean().default(false),timeZone:z.string().max(80).default('UTC'),goals:z.array(goal).min(1).max(8).optional(),metric:z.enum(['active_minutes','total_minutes','sessions','positions']),target:z.number().finite().positive().max(1000000),startsAt:z.string().datetime(),endsAt:z.string().datetime(),reward:reward.nullable().default(null),bonusMultiplier:z.number().finite().min(2).max(10).nullable().default(null),bonusReward:reward.nullable().default(null),failureClaim:reward.extend({expiresOn:z.iso.date().optional()}).nullable().default(null)}).superRefine((v,ctx)=>{
+const schema=z.object({outcomesRequired:z.boolean().default(false),dateOnly:z.boolean().default(false),timeZone:z.string().max(80).default('UTC'),goals:z.array(goal).min(1).max(8).optional(),metric:z.enum(['active_minutes','total_minutes','sessions','positions']),target:z.number().finite().positive().max(1000000),startsAt:z.string().datetime(),endsAt:z.string().datetime(),reward:reward.nullable().default(null),bonusMultiplier:z.number().finite().min(2).max(10).nullable().default(null),bonusReward:reward.nullable().default(null),failureClaim:reward.extend({expiresOn:z.iso.date().optional()}).nullable().default(null)}).superRefine((v,ctx)=>{
  if(v.outcomesRequired&&(!v.reward?.catalogKey||!v.failureClaim?.catalogKey))ctx.addIssue({code:'custom',message:'Choose prize and return claim, or Nothing.'});
  const start=Date.parse(v.startsAt),end=Date.parse(v.endsAt),now=Date.now();
- if((!v.editing&&start<now-86400000)||end<=now||end<=start||end-start>366*86400000)ctx.addIssue({code:'custom',message:'Invalid goal window.'});
+ if(end<=now||end<=start||end-start>366*86400000)ctx.addIssue({code:'custom',message:'Invalid goal window.'});
  if((v.metric==='sessions'||v.metric==='positions')&&!Number.isInteger(v.target))ctx.addIssue({code:'custom',message:'Use a whole-number target.'});
  if(v.metric==='positions'&&v.target*(v.bonusMultiplier??1)>goalPositionLimit(v.goals?.[0].kind??'intercourse'))ctx.addIssue({code:'custom',message:'The position target exceeds the recorded position types.'});
  for(const g of v.goals??[]){if((g.perDay!==undefined||g.dailyTargets!==undefined)&&!['active_minutes','total_minutes'].includes(g.metric))ctx.addIssue({code:'custom',message:'Daily targets require minutes.'});if((g.metric==='sessions'||g.metric==='positions')&&!Number.isInteger(g.target))ctx.addIssue({code:'custom',message:'Whole-number target required.'});if(g.metric==='positions'&&g.target*(v.bonusMultiplier??1)>goalPositionLimit(g.kind))ctx.addIssue({code:'custom',message:'Position target too high.'});}
@@ -29,18 +29,19 @@ const schema=z.object({editing:z.boolean().default(false),outcomesRequired:z.boo
 const fail=(error:string):ActionResult=>({ok:false,error});
 function finish(ok:boolean):ActionResult{if(!ok)return fail(/*i18n*/'This goal or item changed. Refresh and try again.');revalidatePath('/','layout');return {ok:true};}
 async function actor():Promise<PartnerMissionActor>{const ctx=await requireCouple();return {coupleId:ctx.couple.id,userId:ctx.me.userId,partnerId:ctx.partner.userId};}
-function parseGoalTerms(input:unknown, editing=false):{terms:GoalTerms}|{error:string} {
- const parsed=schema.safeParse(typeof input==='object'&&input!==null?{...input,editing}:input);
+function parseGoalTerms(input:unknown, editing=false):{terms:GoalTerms;timeZone:string}|{error:string} {
+ const parsed=schema.safeParse(input);
  if(!parsed.success)return {error:/*i18n*/'Check the goal conditions, dates and reward details.'};
  const d=parsed.data;
  const expiresOn=d.failureClaim?.catalogKey==='nothing'?undefined:d.failureClaim?.expiresOn;
  if(expiresOn&&Date.parse(endOfStorageDate(expiresOn))<=Date.parse(d.endsAt))return {error:/*i18n*/'Choose a punishment expiration date after the goal ends.'};
  const timeZone=safeTz(d.timeZone);
+ if(!editing&&dayInTz(d.startsAt,timeZone)<earliestGoalDate(new Date(),timeZone))return {error:/*i18n*/'Choose a start date within the past two weeks.'};
  const goals=d.goals?.map(g=>({...scheduledGoal(g,d.startsAt,d.endsAt,timeZone),dateOnly:d.dateOnly,timeZone}));
  if(goals?.some(g=>!Number.isFinite(g.target)||g.target<=0))return {error:'Check the goal conditions, dates and reward details.'};
  const outcome=(r:z.infer<typeof reward>|null)=>r&&r.catalogKey!=='nothing'?{...catalogReward(r),quantity:r.quantity}:null;
  const failureClaim=outcome(d.failureClaim);
- return {terms:{goals,metric:goals?.[0].metric??d.metric,target:goals?.[0].target??d.target,
+ return {timeZone,terms:{goals,metric:goals?.[0].metric??d.metric,target:goals?.[0].target??d.target,
    startsAt:d.startsAt,endsAt:d.endsAt,reward:outcome(d.reward),bonusMultiplier:d.bonusMultiplier,
    bonusReward:outcome(d.bonusReward),failureClaim:failureClaim?{...failureClaim,expiresOn}:null}};
 }
@@ -54,7 +55,7 @@ export async function proposePartnerGoalEdit(id:string, termsRevision:number, in
  if(!z.string().uuid().safeParse(id).success||!Number.isSafeInteger(termsRevision)||termsRevision<0)return fail('Invalid goal.');
  const parsed=parseGoalTerms(input,true);
  if('error' in parsed)return fail(parsed.error);
- return finish(await proposeGoalEdit(db(),a,id,termsRevision,parsed.terms));
+ return finish(await proposeGoalEdit(db(),a,id,termsRevision,parsed.terms,new Date(),parsed.timeZone));
 }
 export async function resolvePartnerGoalEdit(goalId:string,requestId:string,decision:'approve'|'decline'|'withdraw'):Promise<ActionResult>{
  const a=await actor();

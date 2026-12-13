@@ -1,5 +1,13 @@
 import {dayInTz,safeTz} from './tz.ts';
 import type {MissionGoal} from './partner-mission-rules.ts';
+export const GOAL_LOOKBACK_DAYS = 14;
+
+/** Earliest selectable start, measured in calendar days in the goal's time zone. */
+export function earliestGoalDate(now:Date,timeZone:string) {
+ const today=dayInTz(now,safeTz(timeZone));
+ return new Date(Date.parse(today+'T00:00:00Z')-GOAL_LOOKBACK_DAYS*86400000).toISOString().slice(0,10);
+}
+
 /** Count selected local calendar dates; an end at midnight excludes that final date. */
 export function goalDays(startsAt:string,endsAt:string,timeZone:string){
  const zone=safeTz(timeZone),start=Date.parse(startsAt),end=Date.parse(endsAt);
